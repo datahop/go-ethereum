@@ -180,6 +180,37 @@ func TestSearchBucketIPLimit(t *testing.T) {
 	}
 }
 
+// TestSearchBucketIPLimitMapped checks that IPv4-mapped addresses are grouped
+// by the /24 of the IPv4 address they contain.
+func TestSearchBucketIPLimitMapped(t *testing.T) {
+	s := NewSearch(topic1, testConfig(t))
+	var distinct []*enode.Node
+	for i := 0; i <= searchBucketIPLimit; i++ {
+		distinct = append(distinct, nodeWithIP6At(enode.ID(topic1), 256, intIP(i+1)))
+	}
+	s.AddNodes(nil, distinct)
+	if got := s.buckets[0].count(); got != len(distinct) {
+		t.Fatalf("bucket[0] holds %d mapped nodes from distinct /24s, want %d", got, len(distinct))
+	}
+
+	s = NewSearch(topic1, testConfig(t))
+	var same []*enode.Node
+	for i := 0; i < searchBucketIPLimit; i++ {
+		same = append(same, nodeAtDistance(enode.ID(topic1), 256, net.IP{1, 0, 2, byte(i + 1)}))
+	}
+	same = append(same, nodeWithIP6At(enode.ID(topic1), 256, net.IP{1, 0, 2, 99}))
+	s.AddNodes(nil, same)
+	if got := s.buckets[0].count(); got != searchBucketIPLimit {
+		t.Fatalf("bucket[0] holds %d nodes from one /24, want %d", got, searchBucketIPLimit)
+	}
+}
+
+func nodeWithIP6At(base enode.ID, ld int, ip net.IP) *enode.Node {
+	var r enr.Record
+	r.Set(enr.IPv6(ip))
+	return enode.SignNull(&r, randomID(base, ld))
+}
+
 // TestSearchOnePerBucketAfterIPLimit checks that a node refused by the IP
 // limit does not use up its bucket's one-per-bucket slot for the reply.
 func TestSearchOnePerBucketAfterIPLimit(t *testing.T) {

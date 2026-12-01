@@ -685,6 +685,71 @@ func TestTopicTableWaitSafetyNotBounded(t *testing.T) {
 	}
 }
 
+// TestTopicTableIPv4MappedIP checks that an IPv4-mapped ip6 entry is scored
+// and stored in the IPv4 tree as the IPv4 address it contains.
+func TestTopicTableIPv4MappedIP(t *testing.T) {
+	simclock := new(mclock.Simulated)
+	cfg := testConfig(t)
+	cfg.Clock = simclock
+	cfg.AdCacheSize = 200
+	tab := NewTopicTable(cfg)
+
+	for i := 1; i <= 60; i++ {
+		if !tab.Add(nodeWithIP(net.IPv4(203, 0, 113, byte(i))), topic1) {
+			t.Fatalf("could not add clustered ad %d", i)
+		}
+	}
+	target := net.IPv4(203, 0, 113, 200)
+	want, _, _ := tab.wt.ipScore(nodeWithIP(target), 0)
+	if want == 0 {
+		t.Fatal("setup failed: no IP-similarity score for the clustered subnet")
+	}
+	if got, _, _ := tab.wt.ipScore(nodeWithIP6(target), 0); got != want {
+		t.Fatalf("mapped address scores %v, want %v", got, want)
+	}
+
+	if !tab.Add(nodeWithIP6(target), topic1) {
+		t.Fatal("could not add mapped ad")
+	}
+	if c := tab.wt.ipv4.count(); c != 61 {
+		t.Fatalf("IPv4 tree count %d, want 61", c)
+	}
+	if c := tab.wt.ipv6.count(); c != 0 {
+		t.Fatalf("IPv6 tree count %d, want 0", c)
+	}
+
+	// An ip6 entry mapping the ip entry's address is counted once.
+	var r enr.Record
+	r.Set(enr.IPv4(net.IPv4(198, 51, 100, 1)))
+	r.Set(enr.IPv6(net.IPv4(198, 51, 100, 1)))
+	if !tab.Add(enode.SignNull(&r, enode.ID{1}), topic1) {
+		t.Fatal("could not add dual-entry ad")
+	}
+	if c := tab.wt.ipv4.count(); c != 62 {
+		t.Fatalf("IPv4 tree count %d, want 62", c)
+	}
+
+	// An ip6 entry mapping a different IPv4 address adds a second IPv4 address.
+	r = enr.Record{}
+	r.Set(enr.IPv4(net.IPv4(198, 51, 100, 2)))
+	r.Set(enr.IPv6(net.IPv4(198, 51, 100, 3)))
+	if !tab.Add(enode.SignNull(&r, enode.ID{2}), topic1) {
+		t.Fatal("could not add two-address ad")
+	}
+	if c := tab.wt.ipv4.count(); c != 64 {
+		t.Fatalf("IPv4 tree count %d, want 64", c)
+	}
+	if c := tab.wt.ipv6.count(); c != 0 {
+		t.Fatalf("IPv6 tree count %d, want 0", c)
+	}
+
+	simclock.Run(tab.AdLifetime() + time.Second)
+	tab.Expire()
+	if c4, c6 := tab.wt.ipv4.count(), tab.wt.ipv6.count(); c4 != 0 || c6 != 0 {
+		t.Fatalf("IP trees not empty after expiry: %d, %d", c4, c6)
+	}
+}
+
 func testConfig(t *testing.T) Config {
 	return Config{
 		AdCacheSize: 20,
@@ -706,6 +771,17 @@ func nodeWithIP(ip net.IP) *enode.Node {
 	mrand.Read(id[:])
 	return enode.SignNull(&r, id)
 }
+
+// nodeWithIP6 returns a node whose only address is ip in the ip6 entry, as an
+// IPv4-mapped address when ip is IPv4.
+func nodeWithIP6(ip net.IP) *enode.Node {
+	var r enr.Record
+	r.Set(enr.IPv6(ip))
+	var id enode.ID
+	mrand.Read(id[:])
+	return enode.SignNull(&r, id)
+}
+
 func uniqueNodeIDs(nodes []*enode.Node) []enode.ID {
 	byID := make(map[enode.ID]struct{}, len(nodes))
 	for _, n := range nodes {

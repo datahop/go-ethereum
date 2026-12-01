@@ -94,6 +94,7 @@ func validIP(ip netip.Addr) bool {
 }
 
 func localityScore(ip netip.Addr) int {
+	ip = ip.Unmap()
 	switch {
 	case ip.IsUnspecified():
 		return 0
