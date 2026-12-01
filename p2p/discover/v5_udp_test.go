@@ -36,6 +36,7 @@ import (
 	"github.com/ethereum/go-ethereum/p2p/discover/v5wire"
 	"github.com/ethereum/go-ethereum/p2p/enode"
 	"github.com/ethereum/go-ethereum/p2p/enr"
+	"github.com/ethereum/go-ethereum/p2p/netutil"
 	"github.com/ethereum/go-ethereum/rlp"
 	"github.com/stretchr/testify/require"
 )
@@ -389,6 +390,32 @@ func (s BadIdentityScheme) NodeAddr(r *enr.Record) []byte {
 	var id enode.ID
 	r.Load(enr.WithEntry("badaddr", &id))
 	return id[:]
+}
+
+// TestUDPv5_verifyResponseNodeNetrestrictMapped checks that netrestrict matches
+// an IPv4-mapped endpoint as the IPv4 address it contains.
+func TestUDPv5_verifyResponseNodeNetrestrictMapped(t *testing.T) {
+	var r enr.Record
+	r.Set(enr.IPv6(net.ParseIP("::ffff:8.8.8.8")))
+	r.Set(enr.UDP(30303))
+	rec := enode.SignNull(&r, enode.ID{1}).Record()
+	c := &callV5{addr: netip.MustParseAddrPort("8.8.4.4:30303")}
+
+	for _, tt := range []struct {
+		restrict string
+		ok       bool
+	}{
+		{"8.8.8.0/24", true},
+		{"::/0", false},
+	} {
+		restrict := new(netutil.Netlist)
+		restrict.Add(tt.restrict)
+		udp := &UDPv5{validSchemes: enode.ValidSchemesForTesting, netrestrict: restrict}
+		_, err := udp.verifyResponseNode(c, rec, nil, make(map[enode.ID]struct{}))
+		if (err == nil) != tt.ok {
+			t.Errorf("netrestrict %s: got err %v, want ok=%t", tt.restrict, err, tt.ok)
+		}
+	}
 }
 
 // This test covers invalid NODES responses for the FINDNODE call in a single table-driven test.

@@ -64,7 +64,7 @@ type topicTableEntry struct {
 	topicElem *list.Element
 	allElem   *list.Element
 
-	ipLevels [2]byte // IPv4/IPv6 tree levels incremented on insert
+	ipLevels [2]byte // tree levels incremented on insert, per address of adIPs
 }
 
 // NewTopicTable creates a TopicTable.
@@ -432,7 +432,7 @@ type waitTimeComponents struct {
 	topic       TopicID
 	serviceSecs float64
 	ipSecs      float64
-	ipNodes     [2]*ipTreeNode // longest-prefix-match nodes for IPv4/IPv6
+	ipNodes     [2]*ipTreeNode // longest-prefix-match nodes, per address of adIPs
 }
 
 // waitTimeState holds the state of waiting time modifier functions (including the lower bounds).
@@ -452,46 +452,68 @@ func newWaitTimeState() waitTimeState {
 
 func (wt *waitTimeState) ipScore(n *enode.Node, now mclock.AbsTime) (float64, [2]*ipTreeNode, time.Duration) {
 	var (
-		ip4    enr.IPv4
-		ip6    enr.IPv6
-		score4 float64
-		score6 float64
-		nodes  [2]*ipTreeNode
-		floor  time.Duration
+		score float64
+		nodes [2]*ipTreeNode
+		floor time.Duration
 	)
-	if n.Load(&ip4) == nil && !netutil.IsLAN(net.IP(ip4)) {
-		score4, nodes[0] = wt.ipv4.scoreNode(net.IP(ip4))
-		if f := wt.ipv4.pathFloor(net.IP(ip4), now); f > floor {
+	for i, ip := range adIPs(n) {
+		if ip == nil || netutil.IsLAN(ip) {
+			continue
+		}
+		tree := wt.tree(ip)
+		var s float64
+		s, nodes[i] = tree.scoreNode(ip)
+		score = math.Max(score, s)
+		if f := tree.pathFloor(ip, now); f > floor {
 			floor = f
 		}
 	}
-	if n.Load(&ip6) == nil && !netutil.IsLAN(net.IP(ip6)) {
-		score6, nodes[1] = wt.ipv6.scoreNode(net.IP(ip6))
-		if f := wt.ipv6.pathFloor(net.IP(ip6), now); f > floor {
-			floor = f
-		}
-	}
-	return math.Max(score4, score6), nodes, floor
+	return score, nodes, floor
 }
 
 func (wt *waitTimeState) addReg(reg *topicTableEntry) {
-	var ip4 enr.IPv4
-	var ip6 enr.IPv6
-	if reg.node.Load(&ip4) == nil {
-		_, reg.ipLevels[0] = wt.ipv4.insert(net.IP(ip4))
-	}
-	if reg.node.Load(&ip6) == nil {
-		_, reg.ipLevels[1] = wt.ipv6.insert(net.IP(ip6))
+	for i, ip := range adIPs(reg.node) {
+		if ip != nil {
+			_, reg.ipLevels[i] = wt.tree(ip).insert(ip)
+		}
 	}
 }
 
 func (wt *waitTimeState) removeReg(reg *topicTableEntry) {
-	var ip4 enr.IPv4
-	var ip6 enr.IPv6
-	if reg.node.Load(&ip4) == nil {
-		wt.ipv4.remove(net.IP(ip4), reg.ipLevels[0])
+	for i, ip := range adIPs(reg.node) {
+		if ip != nil {
+			wt.tree(ip).remove(ip, reg.ipLevels[i])
+		}
 	}
-	if reg.node.Load(&ip6) == nil {
-		wt.ipv6.remove(net.IP(ip6), reg.ipLevels[1])
+}
+
+func (wt *waitTimeState) tree(ip net.IP) *ipTree {
+	if ip.To4() != nil {
+		return wt.ipv4
 	}
+	return wt.ipv6
+}
+
+// adIPs returns the IP tree addresses of a node: its ip entry, and its ip6 entry
+// with an IPv4-mapped address taken as the IPv4 address it contains, dropped when
+// it equals the ip entry.
+func adIPs(n *enode.Node) [2]net.IP {
+	var (
+		ip4 enr.IPv4
+		ip6 enr.IPv6
+		ips [2]net.IP
+	)
+	if n.Load(&ip4) == nil {
+		ips[0] = net.IP(ip4)
+	}
+	if n.Load(&ip6) == nil {
+		ips[1] = net.IP(ip6)
+		if v4 := ips[1].To4(); v4 != nil {
+			ips[1] = v4
+		}
+		if ips[1].Equal(ips[0]) {
+			ips[1] = nil
+		}
+	}
+	return ips
 }

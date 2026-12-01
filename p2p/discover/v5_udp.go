@@ -555,7 +555,7 @@ func (t *UDPv5) verifyResponseNode(c *callV5, r *enr.Record, distances []uint, s
 	if err := netutil.CheckRelayAddr(c.addr.Addr(), node.IPAddr()); err != nil {
 		return nil, err
 	}
-	if t.netrestrict != nil && !t.netrestrict.ContainsAddr(node.IPAddr()) {
+	if t.netrestrict != nil && !t.netrestrict.ContainsAddr(node.IPAddr().Unmap()) {
 		return nil, errors.New("not contained in netrestrict list")
 	}
 	if node.UDP() <= 1024 {
@@ -1307,7 +1307,7 @@ func recordIP(n *enode.Node, v4 bool) (netip.Addr, bool) {
 }
 
 func addrIsRoutable(addr netip.Addr) bool {
-	return addr.IsValid() && !addr.IsUnspecified() &&
+	return addr.IsValid() && !addr.Unmap().IsUnspecified() &&
 		!netutil.AddrIsSpecialNetwork(addr) && !netutil.AddrIsLAN(addr)
 }
 

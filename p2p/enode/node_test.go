@@ -272,6 +272,18 @@ func TestNodeEndpoints(t *testing.T) {
 			wantQUIC: 9001,
 		},
 		{
+			name: "ipv4-private-and-ipv6-mapped-unspecified",
+			node: func() *Node {
+				var r enr.Record
+				r.Set(enr.IPv4Addr(netip.MustParseAddr("10.1.2.3")))
+				r.Set(enr.IPv6Addr(netip.MustParseAddr("::ffff:0.0.0.0")))
+				r.Set(enr.UDP(30304))
+				return SignNull(&r, id)
+			}(),
+			wantIP:  netip.MustParseAddr("10.1.2.3"),
+			wantUDP: 30304,
+		},
+		{
 			name: "dns-only",
 			node: func() *Node {
 				var r enr.Record
